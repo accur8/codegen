@@ -2,7 +2,7 @@ package a8.codegen.scala3
 
 
 import a8.codegen.BuilderTemplate
-import a8.codegen.CaseClassAst.{Annotation, Property, TypeName}
+import a8.codegen.CaseClassAst.{Annotation, CaseClass, Property, TypeName}
 
 /**
   * The typeclasses of model3, which CodegenTemplate1 writes for scala 3.
@@ -36,10 +36,43 @@ object M3BuilderTemplate {
         }
     }
 
-  lazy val templates: List[BuilderTemplate] = List(caseClassTemplate, typeHandlerTemplate)
+  lazy val jdbcMapperTemplate =
+    new BuilderTemplate(
+      "jdbcMapper",
+      TypeName("m3.jdbc.managed_mapper.MapperModel"),
+      TypeName("m3.jdbc.managed_mapper.MapperBuilder"),
+      generateFor = _.jdbcMapper,
+    ) {
+
+      override def classCalls(caseClass: CaseClass): Iterable[String] =
+        find(caseClass.annotations, "SqlName").flatMap(parm(_, "value")).map(name => s".tableName(${name})")
+
+      override def fieldCalls(prop: Property): Iterable[String] = {
+        val field = s"_.${prop.nameAsVal}"
+        val primaryKey =
+          find(prop, "PrimaryKey").map { pk =>
+            val options = List("seq", "autoIncrement").flatMap(n => pk.parms.find(_.name == n).map(p => s"${n} = ${p.value}"))
+            s".primaryKey(${(field :: options).mkString(", ")})"
+          }
+        super.fieldCalls(prop) ++
+          find(prop, "SqlName").flatMap(parm(_, "value")).map(name => s".sqlName(${field}, ${name})") ++
+          primaryKey ++
+          find(prop, "ReadOnly").map(_ => s".readOnly(${field})")
+      }
+
+    }
+
+  lazy val templates: List[BuilderTemplate] = List(caseClassTemplate, typeHandlerTemplate, jdbcMapperTemplate)
+
+  private def find(annotations: Iterable[Annotation], name: String): Option[Annotation] =
+    annotations.find(a => a.name == name || a.name.endsWith("." + name))
 
   private def find(prop: Property, name: String): Option[Annotation] =
-    prop.annotations.find(a => a.name == name || a.name.endsWith("." + name))
+    find(prop.annotations, name)
+
+  /** the one parameter of an annotation that can be written without its name */
+  private def parm(annotation: Annotation, name: String): Option[String] =
+    annotation.parms.find(p => p.name == name || p.name == "").map(_.value)
 
   private def transientCall(prop: Property): Option[String] =
     find(prop, "transient").map(_ => s".transientField(_.${prop.nameAsVal})")

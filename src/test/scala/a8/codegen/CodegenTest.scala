@@ -51,6 +51,24 @@ class CodegenTest extends AnyFunSuite {
     ))
   }
 
+  test("the calls on the builder of a jdbcMapper") {
+    val f = fixture(scala3Config.replace("typeHandler", "jdbcMapper"))("A.scala" -> source("""@SqlName("Tbl,tbl_2") case class A(@PrimaryKey(seq=0, autoIncrement=true) @ReadOnly id: Long, @PrimaryKey uid: String, @SqlName("Long Name") name: String, @SqlName(value = "") c: C)"""))
+    assert(f.generate() == ExitCode.Success)
+    assert(f.lines("MxA.scala") == List(
+      """.tableName("Tbl,tbl_2")""",
+      ".addField(_.id)",
+      ".primaryKey(_.id, seq = 0, autoIncrement = true)",
+      ".readOnly(_.id)",
+      ".addField(_.uid)",
+      ".primaryKey(_.uid)",
+      ".addField(_.name)",
+      """.sqlName(_.name, "Long Name")""",
+      ".addField(_.c)",
+      """.sqlName(_.c, "")""",
+      ".build",
+    ))
+  }
+
   test("scala 3 has no shapeless and no unlift, scala 2 has both") {
     val a = source("@CompanionGen(jsonFormat = true) case class A(a: Int, b: Int)").replace("@CompanionGen\n", "")
     val three = fixture(scala3Config)("A.scala" -> a)
