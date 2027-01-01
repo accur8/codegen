@@ -30,9 +30,19 @@ object CaseClassAst {
     properties: Iterable[Property],
     companionGen: CompanionGen,
     annotations: Iterable[Annotation],
-    parmListCount: Int = 1,
+    parmLists: List[ParmList] = Nil,
     typeParms: Iterable[String] = Iterable.empty,
+    methods: Iterable[Method] = Iterable.empty,
   ) {
+
+    /** the parameters of each list, properties has those of all lists */
+    lazy val propertiesByList: List[(ParmList, List[Property])] =
+      parmLists
+        .foldLeft((properties.toList, List.empty[(ParmList, List[Property])])) { case ((remaining, result), parmList) =>
+          val (ofList, rest) = remaining.splitAt(parmList.size)
+          (rest, result :+ (parmList -> ofList))
+        }
+        ._2
 
     lazy val qualifiedName = file.getCanonicalPath
 
@@ -79,6 +89,12 @@ object CaseClassAst {
 
 
   }
+
+  /** isImplicit for a list that is implicit or using */
+  case class ParmList(size: Int, isImplicit: Boolean)
+
+  /** isNullary for a def without a parameter list, which scala 3 does not let you call with one */
+  case class Method(name: String, isNullary: Boolean)
 
   case class Annotation(
     name: String,

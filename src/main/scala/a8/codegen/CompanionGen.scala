@@ -51,6 +51,7 @@ object CompanionGen {
         cats = resolvedAnno.bool("cats").getOrElse(defaultCompanionGen.cats),
         caseClass = resolvedAnno.bool("caseClass").getOrElse(defaultCompanionGen.caseClass),
         typeHandler = resolvedAnno.bool("typeHandler").getOrElse(defaultCompanionGen.typeHandler),
+        sbean = resolvedAnno.bool("sbean").getOrElse(defaultCompanionGen.sbean),
       )
     }
 
@@ -72,6 +73,7 @@ object CompanionGen {
       cats = false,
       caseClass = false,
       typeHandler = false,
+      sbean = false,
     )
 
 }
@@ -96,5 +98,6 @@ case class CompanionGen(
   scala3: Boolean,
   caseClass: Boolean,     // m3.CaseClass, model3 on scala 3
   typeHandler: Boolean,   // m3.json.TypeHandler, model3 on scala 3
+  sbean: Boolean,         // m3.servlet.beans.SBean, model3 on scala 3
 )
 

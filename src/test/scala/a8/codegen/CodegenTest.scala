@@ -112,6 +112,45 @@ class CodegenTest extends AnyFunSuite {
     }
   }
 
+  val sbeanConfig = """{"template":"template1","ignoredAnnotations":["Inject"],"defaults":[{"anno":{"scala3":true,"typeHandler":true}}]}"""
+
+  def sbean(caseClass: String): String =
+    s"package foo\n\n@CompanionGen(sbean = true)\n${caseClass}\n"
+
+  test("an sbean reads what has @Parm and injects the rest, over several parameter lists") {
+    val f = fixture(sbeanConfig)(
+      "A.scala" -> sbean("""@ServletBean(ignoreExtraParms = true) case class A @Inject() (user: User, @Parm("js") json: JValue = JNull)(@Parm n: Int, c: C = C())(implicit val conn: Conn, e: E) { def service(): String = "" }""")
+    )
+    assert(f.generate() == ExitCode.Success)
+    val text = f.read("MxA.scala")
+    assert(text.contains("m3.servlet.beans.SBeanBuilder[A](annotations = Vector(new ServletBean(ignoreExtraParms = true)))"))
+    assert(f.lines("MxA.scala") == List(
+      """.inject[User]("user")""",
+      """.parm[JValue]("json", default = Some(() => JNull), annotations = Vector(new Parm("js")))""",
+      """.parm[Int]("n", annotations = Vector(new Parm()))""",
+      """.inject[C]("c")""",
+      """.inject[Conn]("conn")""",
+      """.inject[E]("e")""",
+      """.construct((user, json, n, c, conn, e) => A(user, json)(n, c)(using conn, e))""",
+      """.service(_.service())""",
+    ))
+    assert(List("lenses", "typeHandler", "JsPath", "CaseClassParm").forall(!text.contains(_)))
+    assert(f.check() == ExitCode.Success)
+  }
+
+  test("an sbean with one parameter, and with none") {
+    val f = fixture(sbeanConfig)("A.scala" -> (sbean("case class A(@Parm a: Int) { def service = 1 }") + "\n@CompanionGen(sbean = true) case class B() { def service = 1 }\n"))
+    assert(f.generate() == ExitCode.Success)
+    assert(f.lines("MxA.scala") == List(
+      """.parm[Int]("a", annotations = Vector(new Parm()))""", ".construct(parms => A(parms._1))", ".service(_.service)",
+      ".construct(_ => B())", ".service(_.service)",
+    ))
+  }
+
+  test("a generic sbean is an error") {
+    assert(fixture(sbeanConfig)("A.scala" -> sbean("case class A[T](a: T) { def service = 1 }")).generate() == ExitCode.Error)
+  }
+
   test("typeHandler without scala3 is an error") {
     val f = fixture("""{"template":"template1","defaults":[{"anno":{"typeHandler":true}}]}""")("A.scala" -> source("case class A(a: Int)"))
     assert(f.generate() == ExitCode.Error)

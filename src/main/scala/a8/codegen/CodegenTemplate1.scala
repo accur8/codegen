@@ -5,7 +5,7 @@ import a8.codegen.CaseClassAst.CaseClass
 import a8.codegen.CodegenTemplate.TemplateFactory
 import a8.codegen.CommonOpsCopy._
 import a8.codegen.MoreOps._
-import a8.codegen.scala3.M3BuilderTemplate
+import a8.codegen.scala3.{M3BuilderTemplate, SBeanTemplate}
 
 import scala.language.postfixOps
 
@@ -34,7 +34,10 @@ case class CodegenTemplate1(file: java.io.File, project: Project)
 
   /** scala 2 files get all of these, as they always have */
   lazy val usesPlayJson: Boolean =
-    sf.caseClasses.isEmpty || sf.caseClasses.exists(cc => !cc.companionGen.scala3 || cc.companionGen.jsonFormat || cc.companionGen.rpcHandler)
+    sf.caseClasses.isEmpty || sf.caseClasses.exists(cc => !cc.companionGen.scala3 || (!isSBean(cc) && (cc.companionGen.jsonFormat || cc.companionGen.rpcHandler)))
+
+  /** it has its SBean and nothing else: its parameters are requests and connections, and lenses or json of those make no sense */
+  def isSBean(cc: CaseClass): Boolean = cc.companionGen.sbean
 
   lazy val usesGenerator: Boolean =
     sf.caseClasses.exists(builderTemplates(_).nonEmpty)
@@ -50,18 +53,28 @@ case class CodegenTemplate1(file: java.io.File, project: Project)
         "import a8.common.JsonAssist",
       )
     (
-      List("import a8.common.Lenser.{Lens, LensImpl}")
+      (if ( hasOnlySBeans ) Nil else List("import a8.common.Lenser.{Lens, LensImpl}"))
         ++ (if ( usesPlayJson ) playJson else Nil)
-        ++ List("import a8.common.CaseClassParm")
+        ++ (if ( hasOnlySBeans ) Nil else List("import a8.common.CaseClassParm"))
         ++ (if ( usesGenerator ) List("import a8.common.Meta.{Constructors, Generator}") else Nil)
     ).mkString("\n")
   }
 
+  lazy val hasOnlySBeans: Boolean =
+    sf.caseClasses.nonEmpty && sf.caseClasses.forall(isSBean)
+
+  def checkSBean(cc: CaseClass): Unit = {
+    if ( !cc.companionGen.scala3 )
+      sys.error(s"${cc.name} in ${file}: sbean needs scala3 = true")
+    if ( cc.typeParms.nonEmpty )
+      sys.error(s"${cc.name} in ${file} has type parameters, an sbean cannot be generated for a generic class")
+  }
+
   def builderTemplates(cc: CaseClass): List[BuilderTemplate] = {
-    val templates = M3BuilderTemplate.templates.filter(_.generateFor(cc.companionGen))
+    val templates = if ( isSBean(cc) ) Nil else M3BuilderTemplate.templates.filter(_.generateFor(cc.companionGen))
     if ( templates.nonEmpty && !cc.companionGen.scala3 )
       sys.error(s"${cc.name} in ${file}: ${templates.map(_.valName).mkString(", ")} needs scala3 = true")
-    if ( templates.nonEmpty && cc.parmListCount > 1 )
+    if ( templates.nonEmpty && cc.parmLists.size > 1 )
       sys.error(s"${cc.name} in ${file} has several parameter lists: scala makes only the first one readable, so ${templates.map(_.valName).mkString(", ")} cannot be generated")
     if ( templates.nonEmpty && cc.typeParms.nonEmpty )
       sys.error(s"${cc.name} in ${file} has type parameters, ${templates.map(_.valName).mkString(", ")} cannot be generated for a generic class")
@@ -300,10 +313,15 @@ lazy val typeName = "${cc.name}"
 
 """
 
+      lazy val sbeanBody: String = {
+        checkSBean(cc)
+        SBeanTemplate.body(cc, annotations)
+      }
+
       lazy val body = s"""
 trait Mx${cc.name} {
 
-${bareBody.trim.indent("  ")}
+${(if ( isSBean(cc) ) sbeanBody else bareBody.trim).indent("  ")}
 
 }
 """
