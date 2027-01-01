@@ -7,6 +7,12 @@ object CaseClassAst {
   /** keywords that scala 2 does not have, in backticks they are names in both */
   val scala3Keywords: Set[String] = Set("enum", "export", "given", "then")
 
+  /** in backticks when it is a keyword or no identifier */
+  def quoteName(rawName: String): String =
+    if ( rawName.startsWith("`") ) rawName
+    else if ( scala3Keywords(rawName) ) "`" + rawName + "`"
+    else scala.meta.Term.Name(rawName).syntax
+
   case class PackageName(value: String) {
     override def toString: String = value
   }
@@ -122,11 +128,7 @@ object CaseClassAst {
     defaultExpr: Option[String],
     annotations: Iterable[Annotation],
   ) {
-    /** in backticks when it is a keyword or no identifier */
-    val nameAsVal: String =
-      if ( rawName.startsWith("`") ) rawName
-      else if ( scala3Keywords(rawName) ) "`" + rawName + "`"
-      else scala.meta.Term.Name(rawName).syntax
+    val nameAsVal: String = quoteName(rawName)
     val nameAsStringLit: String = {
       val s =
         if ( rawName.startsWith("`") )

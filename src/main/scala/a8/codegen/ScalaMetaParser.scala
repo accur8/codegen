@@ -91,13 +91,21 @@ object ScalaMetaParser {
       .stats
       .flatMap {
         case p: Pkg =>
-          Some(PackageName(p.ref.syntax))
+          Some(PackageName(packageRef(p.ref)))
         case _ =>
           None
       }
       .headOption
       .getOrElse(PackageName(""))
   }
+
+  /** each part in backticks when it has to be, as in foo.`export` */
+  private def packageRef(ref: Term): String =
+    ref match {
+      case Term.Select(qualifier, name) => packageRef(qualifier) + "." + CaseClassAst.quoteName(name.value)
+      case Term.Name(name) => CaseClassAst.quoteName(name)
+      case _ => ref.syntax
+    }
 
   def visitTree(tree: Tree): Vector[Defn.Class] = {
     tree match {
