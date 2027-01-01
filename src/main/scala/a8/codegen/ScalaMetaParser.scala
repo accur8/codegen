@@ -44,7 +44,8 @@ object ScalaMetaParser {
               )
             },
             resolveCompanionGen(ccd.name, ccd.companionGen),
-            ccd.annotations
+            ccd.annotations,
+            ccd.parmListCount,
           )
         }
 
@@ -60,6 +61,7 @@ object ScalaMetaParser {
     name: CaseClassName,
     parms: Iterable[ParmDef],
     annotations: Iterable[Annotation],
+    parmListCount: Int,
   )
 
   case class ParmDef(
@@ -167,6 +169,7 @@ object ScalaMetaParser {
       CaseClassName(classDef.name.value),
       classDef.ctor.paramClauses.flatMap(_.values).map(parmDef),
       annotations(classDef.mods),
+      classDef.ctor.paramClauses.size,
     )
   }
 

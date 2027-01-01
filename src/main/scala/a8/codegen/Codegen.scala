@@ -25,6 +25,7 @@ object Codegen extends IOApp {
 
   sealed trait CodeGenResult
   case class CodeGenSuccess(sourceFile: File, generatedFile: File) extends CodeGenResult
+  case class CodeGenStale(sourceFile: File, generatedFile: File) extends CodeGenResult
   case class CodeGenFailure(sourceFile: Option[File], failure: Throwable) extends CodeGenResult
 
   def codegenAction(p: Path): Option[CodegenAction] = {
@@ -196,11 +197,13 @@ object Codegen extends IOApp {
       val help =
         s"""Accur8 Codegen Tool
            |
-           |Usage: a8-codegen [ --help | --l-help | init [directory] | [directory...] ]
+           |Usage: a8-codegen [ --help | --l-help | init [directory] | --check [directory...] | [directory...] ]
            |
            |Finds scala files with @CompanionGen and generates companion case classes
            |
            |  init [directory]  generate a default codegen.json in directory (defaults to current directory)
+           |
+           |  --check           write nothing, fail when a generated file is not what would be generated (for CI)
            |
            |  directory         one or more directories to process (defaults to current directory)
            |
@@ -233,7 +236,9 @@ object Codegen extends IOApp {
        |        "jsonCodec": true,
        |        "zio": false,
        |        "scala3": false,
-       |        "cats": false
+       |        "cats": false,
+       |        "caseClass": false,
+       |        "typeHandler": false
        |      }
        |    }
        |  ]
@@ -268,16 +273,17 @@ object Codegen extends IOApp {
         IO.blocking(
           "a8-codegen --l-help"!
         ).as(ExitCode.Success)
+      case List("--check") =>
+        checkCodeGen(new File("."))
+      case "--check" :: dirs if dirs.forall(!_.startsWith("--")) =>
+        allOf(dirs)(checkCodeGen)
       case List("init") =>
         initCodegenJson(new File("."))
       case List("init", dir) =>
         initCodegenJson(new File(dir))
       case dirs if dirs.forall(!_.startsWith("--")) =>
         // Run codegen on each specified directory
-        dirs
-          .map(new File(_))
-          .traverse_(runCodeGen)
-          .as(ExitCode.Success)
+        allOf(dirs)(runCodeGen)
       case _ =>
         printHelp(Some(args))
     }
@@ -346,12 +352,43 @@ object Codegen extends IOApp {
               failure.failure.printStackTrace()
               println(s"FAILURE")
             }
-          }.as(ExitCode.Success)
+          }.as(ExitCode.Error)
         }
       }
 
 
-  def codeGenScalaFiles(project: Project): fs2.Stream[IO,CodeGenResult] = {
+  /**
+    * For CI: an error when the committed Mx files are not what the sources generate. Writes nothing.
+    */
+  def checkCodeGen(dir: File): IO[ExitCode] =
+    findProjectRoots(dir)
+      .parEvalMapUnordered(maxConcurrent)(pr => IO.delay(codeGenScalaFiles(pr, _.check())))
+      .parJoin(maxConcurrent)
+      .compile
+      .toList
+      .flatMap { results =>
+        IO.blocking {
+          val upToDate = results.collect { case CodeGenSuccess(_, f) => f.getCanonicalPath }.toSet
+          val stale = results.collect { case CodeGenStale(source, f) => f.getCanonicalPath -> s"stale ${f.getCanonicalPath}, run a8-codegen" }.toMap
+          val failures = results.collect { case CodeGenFailure(source, th) => s"failure generating ${source.map(_.getCanonicalPath).getOrElse("")} -- ${th}" }
+          val obsolete =
+            results
+              .collect { case CodeGenerated(f) => f.getCanonicalPath }
+              .filterNot(f => upToDate(f) || stale.contains(f))
+              .map(f => s"obsolete ${f}, nothing generates it")
+          val problems = stale.values.toList.sorted ++ obsolete ++ failures
+          problems.foreach(println)
+          println(s"${upToDate.size} generated files up to date, ${problems.size} problems")
+          if ( problems.isEmpty ) ExitCode.Success else ExitCode.Error
+        }
+      }
+
+  def allOf(dirs: List[String])(fn: File => IO[ExitCode]): IO[ExitCode] =
+    dirs
+      .traverse(d => fn(new File(d)))
+      .map(codes => codes.find(_ != ExitCode.Success).getOrElse(ExitCode.Success))
+
+  def codeGenScalaFiles(project: Project, generate: CodegenTemplate => IO[CodeGenResult] = _.run()): fs2.Stream[IO,CodeGenResult] = {
 
     val templateFactory = CodegenTemplate(project.config.template)
 
@@ -360,28 +397,27 @@ object Codegen extends IOApp {
     findCodegenScalaFiles(project.searchRoot)
       .parEvalMapUnordered(maxConcurrent) {
         case RunCodegen(f) =>
-          templateFactory(f, project).run()
+          generate(templateFactory(f, project))
         case cg: CodeGenerated =>
           IO(cg)
       }
 
   }
 
-  def printToFile(f: java.io.File)(op: java.io.PrintWriter => Unit) = {
-    // take care to generate all the code and then write the new file so we don't half write the file and then crash
+  def printToString(op: java.io.PrintWriter => Unit): String = {
     val sw = new StringWriter()
     val p = new java.io.PrintWriter(sw)
-    try {
-      op(p)
-      val actual = new java.io.PrintWriter(f)
-      try {
-        actual.write(sw.toString)
-      } finally {
-        actual.close()
-      }
-    } finally {
-      p.close()
-    }
+    try op(p)
+    finally p.close()
+    sw.toString
+  }
+
+  def printToFile(f: java.io.File)(op: java.io.PrintWriter => Unit) = {
+    // take care to generate all the code and then write the new file so we don't half write the file and then crash
+    val source = printToString(op)
+    val actual = new java.io.PrintWriter(f)
+    try actual.write(source)
+    finally actual.close()
   }
 
   def loadFileContents(f: File): Option[String] = {

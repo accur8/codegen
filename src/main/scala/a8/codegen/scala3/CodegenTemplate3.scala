@@ -233,22 +233,10 @@ ${bareBody.trim.indent("  ")}
       .map(_.body)
       .mkString("\n\n\n")
 
-  override def run(): IO[CodeGenResult] = {
-    IO.blocking {
-      try {
-        val objectName: String = "Mx" + file.getName.split("\\.").take(1).head
-        val generatedFile = new java.io.File(file.getParentFile, "Mx" + file.getName)
-        Codegen.printToFile(generatedFile) { out =>
-          out.println(header)
-          out.println(s"object ${objectName}:")
-          out.println(generatedCaseClassCode.indent("  "))
-        }
-        CodeGenSuccess(file, generatedFile)
-      } catch {
-        case NonFatal(th) =>
-          CodeGenFailure(Some(file), th)
-      }
-    }
+  override def writeSource(out: java.io.PrintWriter): Unit = {
+    out.println(header)
+    out.println(s"object ${objectName}:")
+    out.println(generatedCaseClassCode.indent("  "))
   }
 
 }

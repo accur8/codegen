@@ -5,6 +5,7 @@ import a8.codegen.CaseClassAst.CaseClass
 import a8.codegen.CodegenTemplate.TemplateFactory
 import a8.codegen.CommonOpsCopy._
 import a8.codegen.MoreOps._
+import a8.codegen.scala3.M3BuilderTemplate
 
 import scala.language.postfixOps
 
@@ -28,16 +29,43 @@ case class CodegenTemplate1(file: java.io.File, project: Project)
 
   lazy val sf = sourceFile
 
+  /** scala 2 files get all of these, as they always have */
+  lazy val usesPlayJson: Boolean =
+    sf.caseClasses.isEmpty || sf.caseClasses.exists(cc => !cc.companionGen.scala3 || cc.companionGen.jsonFormat || cc.companionGen.rpcHandler)
+
+  lazy val usesGenerator: Boolean =
+    sf.caseClasses.exists(builderTemplates(_).nonEmpty)
+
+  lazy val imports: String = {
+    val playJson =
+      List(
+        "import play.api.libs.json.{JsPath, Reads, OWrites}",
+        "import play.api.libs.json._",
+        "import play.api.libs.json.Reads._",
+        "import play.api.libs.functional.syntax._",
+        "import a8.common.CommonOps._",
+        "import a8.common.JsonAssist",
+      )
+    (
+      List("import a8.common.Lenser.{Lens, LensImpl}")
+        ++ (if ( usesPlayJson ) playJson else Nil)
+        ++ List("import a8.common.CaseClassParm")
+        ++ (if ( usesGenerator ) List("import a8.common.Meta.{Constructors, Generator}") else Nil)
+    ).mkString("\n")
+  }
+
+  def builderTemplates(cc: CaseClass): List[BuilderTemplate] = {
+    val templates = M3BuilderTemplate.templates.filter(_.generateFor(cc.companionGen))
+    if ( templates.nonEmpty && !cc.companionGen.scala3 )
+      sys.error(s"${cc.name} in ${file}: ${templates.map(_.valName).mkString(", ")} needs scala3 = true")
+    if ( templates.nonEmpty && cc.parmListCount > 1 )
+      sys.error(s"${cc.name} in ${file} has several parameter lists: scala makes only the first one readable, so ${templates.map(_.valName).mkString(", ")} cannot be generated")
+    templates
+  }
+
   lazy val header = s"""package ${sourceFile.pakkage}
 
-import a8.common.Lenser.{Lens, LensImpl}
-import play.api.libs.json.{JsPath, Reads, OWrites}
-import play.api.libs.json._
-import play.api.libs.json.Reads._
-import play.api.libs.functional.syntax._
-import a8.common.CommonOps._
-import a8.common.JsonAssist
-import a8.common.CaseClassParm
+${imports}
 
 /**
 
@@ -56,7 +84,12 @@ ${manualImports.mkString("\n")}
 
 """
 
-  case class CaseClassGen(cc: CaseClass) {
+  case class CaseClassGen(cc: CaseClass) extends ResolvedCaseClass {
+
+    override val caseClass: CaseClass = cc
+    override val model: CaseClassAst.SourceFile = sf
+    lazy val scala3: Boolean = cc.companionGen.scala3
+    lazy val builders: List[BuilderTemplate] = builderTemplates(cc)
 
     lazy val props = cc.properties
 
@@ -96,6 +129,31 @@ ${manualImports.mkString("\n")}
         .toList
         .mkString(" and\n")
 
+    /** unapply of a case class gives the value itself in scala 3, and not an option of a tuple */
+    lazy val toTuple: String =
+      if ( scala3 ) s"(v: ${cc.name}) => Tuple.fromProductTyped(v)"
+      else s"unlift(${cc.name}.unapply)"
+
+    /** shapeless has no scala 3 version */
+    lazy val hlists: String =
+      if ( scala3 ) ""
+      else s"""
+lazy val allLensesHList = ${nonEmptyProps.map(_.map(p => s"lenses.${p.nameAsVal}").mkString("", " :: ", " :: ")).getOrElse("") + "shapeless.HNil"}
+
+lazy val allParametersHList = ${nonEmptyProps.map(_.map(p => s"parameters.${p.nameAsVal}").mkString("", " :: ", " :: ")).getOrElse("") + "shapeless.HNil"}
+"""
+
+    lazy val buildersBody: String =
+      if ( builders.isEmpty ) ""
+      else s"""
+${builders.flatMap(_.build(this)).mkString("\n\n")}
+
+lazy val generator: Generator[${cc.name},parameters.type] = {
+  val constructors = Constructors[${cc.name}](${props.size}, unsafe.iterRawConstruct)
+  Generator(constructors, parameters)
+}
+"""
+
     lazy val jsonReadsWritesBody: String =
       props.size match {
         case 0 =>
@@ -127,7 +185,7 @@ ${jsonFieldReads.indent("    ")}
 implicit lazy val jsonWrites: OWrites[${cc.name}] =
   JsonAssist.utils.lazyOWrites((
 ${jsonFieldWrites.indent("    ")}
-  )(unlift(${cc.name}.unapply)))
+  )(${toTuple}))
         """
       }
 
@@ -214,7 +272,7 @@ ${
         rpcHandler.trim
       else
         ""
-}
+}${buildersBody}
 object lenses {
 ${lensesBody.indent("  ")}
 }
@@ -225,11 +283,7 @@ ${parametersBody.indent("  ")}
 ${unsafeBody}
 
 lazy val allLenses = List(${props.map(p => s"lenses.${p.nameAsVal}").mkString(",")})
-
-lazy val allLensesHList = ${nonEmptyProps.map(_.map(p => s"lenses.${p.nameAsVal}").mkString("", " :: ", " :: ")).getOrElse("") + "shapeless.HNil"}
-
-lazy val allParametersHList = ${nonEmptyProps.map(_.map(p => s"parameters.${p.nameAsVal}").mkString("", " :: ", " :: ")).getOrElse("") + "shapeless.HNil"}
-
+${hlists}
 lazy val typeName = "${cc.name}"
 
 """

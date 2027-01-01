@@ -75,6 +75,10 @@ class BuilderTemplate(
   def resolveTypeClassName(caseClass: CaseClass): String =
     s"${typeClassName.fullName}[${caseClass.name}]"
 
+  /** the calls on the builder for a property */
+  def fieldCalls(prop: Property): Iterable[String] =
+    List(s".addField(_.${prop.nameAsVal})")
+
   def rawBuild(resolvedCaseClass: ResolvedCaseClass, includeBuildCall: Boolean = true): String = {
     import resolvedCaseClass.caseClass
 
@@ -93,7 +97,8 @@ class BuilderTemplate(
       Vector(s"${builderClassName}(generator)") ++
         caseClass
           .properties
-          .map(prop => s"  .addField(_.${prop.nameAsVal})")
+          .flatMap(fieldCalls)
+          .map("  " + _)
     )
 
     val propLines =

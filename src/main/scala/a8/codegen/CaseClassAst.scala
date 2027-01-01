@@ -4,6 +4,9 @@ import a8.codegen.BuilderTemplate.QubesAnno
 
 object CaseClassAst {
 
+  /** keywords that scala 2 does not have, in backticks they are names in both */
+  val scala3Keywords: Set[String] = Set("enum", "export", "given", "then")
+
   case class PackageName(value: String) {
     override def toString: String = value
   }
@@ -27,6 +30,7 @@ object CaseClassAst {
     properties: Iterable[Property],
     companionGen: CompanionGen,
     annotations: Iterable[Annotation],
+    parmListCount: Int = 1,
   ) {
 
     lazy val qualifiedName = file.getCanonicalPath
@@ -94,13 +98,11 @@ object CaseClassAst {
     defaultExpr: Option[String],
     annotations: Iterable[Annotation],
   ) {
+    /** in backticks when it is a keyword or no identifier */
     val nameAsVal: String =
-      rawName match {
-        case "type" =>
-          "`type`"
-        case s =>
-          s
-      }
+      if ( rawName.startsWith("`") ) rawName
+      else if ( scala3Keywords(rawName) ) "`" + rawName + "`"
+      else scala.meta.Term.Name(rawName).syntax
     val nameAsStringLit: String = {
       val s =
         if ( rawName.startsWith("`") )
