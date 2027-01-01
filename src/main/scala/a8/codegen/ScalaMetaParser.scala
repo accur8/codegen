@@ -44,7 +44,10 @@ object ScalaMetaParser {
               )
             },
             resolveCompanionGen(ccd.name, ccd.companionGen),
-            ccd.annotations
+            ccd.annotations,
+            ccd.parmLists,
+            ccd.typeParms,
+            ccd.methods,
           )
         }
 
@@ -60,6 +63,9 @@ object ScalaMetaParser {
     name: CaseClassName,
     parms: Iterable[ParmDef],
     annotations: Iterable[Annotation],
+    parmLists: List[CaseClassAst.ParmList],
+    typeParms: Iterable[String],
+    methods: Iterable[CaseClassAst.Method],
   )
 
   case class ParmDef(
@@ -167,8 +173,23 @@ object ScalaMetaParser {
       CaseClassName(classDef.name.value),
       classDef.ctor.paramClauses.flatMap(_.values).map(parmDef),
       annotations(classDef.mods),
+      classDef.ctor.paramClauses.map(c => CaseClassAst.ParmList(c.values.size, c.mod.nonEmpty)).toList,
+      classDef.tparams.map(_.name.value),
+      classDef.templ.stats.collect(Function.unlift(methodDef)),
     )
   }
+
+  /** the public ones that are called without a value */
+  def methodDef(stat: Stat): Option[CaseClassAst.Method] =
+    stat match {
+      case d: Defn.Def =>
+        val clauses = d.paramClauseGroups.flatMap(_.paramClauses)
+        val isPublic = !d.mods.exists(m => m.is[Mod.Private] || m.is[Mod.Protected])
+        if ( isPublic && clauses.forall(_.values.isEmpty) ) Some(CaseClassAst.Method(d.name.value, clauses.isEmpty))
+        else None
+      case _ =>
+        None
+    }
 
   def parmDef(param: scala.meta.Term.Param): ParmDef = {
     ParmDef(

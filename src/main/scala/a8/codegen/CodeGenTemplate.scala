@@ -4,7 +4,7 @@ package a8.codegen
 import java.io.File
 import CommonOpsCopy._
 import a8.codegen.CaseClassAst.{CaseClassName, SourceFile}
-import a8.codegen.Codegen.{CodeGenFailure, CodeGenResult, CodeGenSuccess}
+import a8.codegen.Codegen.{CodeGenFailure, CodeGenResult, CodeGenStale, CodeGenSuccess}
 import a8.codegen.CompanionGen.CompanionGenResolver
 import cats.effect.IO
 import MoreOps._
@@ -70,7 +70,7 @@ trait CodegenTemplate {
 
   }
 
-  lazy val generatedFile = new java.io.File(file.getParentFile, "Mx" + file.getName)
+  lazy val generatedFile = Codegen.generatedFileOf(file)
 
   val manualImports = {
     val mi =
@@ -104,20 +104,38 @@ trait CodegenTemplate {
   def run(): IO[CodeGenResult] = {
     IO.blocking {
       try {
-        val objectName: String = "Mx" + file.getName.split("\\.").take(1).head
-        val generatedFile = new java.io.File(file.getParentFile, "Mx" + file.getName)
-        Codegen.printToFile(generatedFile) { out =>
-          out.println(header)
-          out.println(s"object ${objectName} {")
-          out.println(generatedCaseClassCode.indent("  "))
-          out.println("}")
-        }
+        Codegen.printToFile(generatedFile)(writeSource)
         CodeGenSuccess(file, generatedFile)
       } catch {
         case NonFatal(th) =>
           CodeGenFailure(Some(file), th)
       }
     }
+  }
+
+  /** writes nothing, says whether the generated file is what run() would write */
+  def check(): IO[CodeGenResult] = {
+    IO.blocking {
+      try {
+        // readText has no newline at the end
+        if ( Codegen.printToString(writeSource).linesIterator.mkString("\n") == previousGeneratedSourceCode )
+          CodeGenSuccess(file, generatedFile)
+        else
+          CodeGenStale(file, generatedFile)
+      } catch {
+        case NonFatal(th) =>
+          CodeGenFailure(Some(file), th)
+      }
+    }
+  }
+
+  lazy val objectName: String = "Mx" + file.getName.split("\\.").take(1).head
+
+  def writeSource(out: java.io.PrintWriter): Unit = {
+    out.println(header)
+    out.println(s"object ${objectName} {")
+    out.println(generatedCaseClassCode.indent("  "))
+    out.println("}")
   }
 
 }

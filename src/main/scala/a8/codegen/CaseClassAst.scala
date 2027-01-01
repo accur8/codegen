@@ -4,6 +4,9 @@ import a8.codegen.BuilderTemplate.QubesAnno
 
 object CaseClassAst {
 
+  /** keywords that scala 2 does not have, in backticks they are names in both */
+  val scala3Keywords: Set[String] = Set("enum", "export", "given", "then")
+
   case class PackageName(value: String) {
     override def toString: String = value
   }
@@ -27,7 +30,19 @@ object CaseClassAst {
     properties: Iterable[Property],
     companionGen: CompanionGen,
     annotations: Iterable[Annotation],
+    parmLists: List[ParmList] = Nil,
+    typeParms: Iterable[String] = Iterable.empty,
+    methods: Iterable[Method] = Iterable.empty,
   ) {
+
+    /** the parameters of each list, properties has those of all lists */
+    lazy val propertiesByList: List[(ParmList, List[Property])] =
+      parmLists
+        .foldLeft((properties.toList, List.empty[(ParmList, List[Property])])) { case ((remaining, result), parmList) =>
+          val (ofList, rest) = remaining.splitAt(parmList.size)
+          (rest, result :+ (parmList -> ofList))
+        }
+        ._2
 
     lazy val qualifiedName = file.getCanonicalPath
 
@@ -75,12 +90,25 @@ object CaseClassAst {
 
   }
 
+  /** isImplicit for a list that is implicit or using */
+  case class ParmList(size: Int, isImplicit: Boolean)
+
+  /** a def without parameters. isNullary when it has no parameter list at all, which scala 3 does not let you call with one */
+  case class Method(name: String, isNullary: Boolean)
+
   case class Annotation(
     name: String,
     parms: Iterable[AnnotationParm] = Iterable.empty
   ) {
     def append(parm: AnnotationParm): Annotation =
       copy(parms = parms ++ Some(parm))
+
+    /**
+      * The annotation as a value, which the generated code hands to the builders as it is written in the
+      * source. The generator does not know what it means.
+      */
+    def newExpr: String =
+      s"new ${name}(${parms.map(p => if ( p.name.isEmpty ) p.value else s"${p.name} = ${p.value}").mkString(", ")})"
   }
 
   case class AnnotationParm(
@@ -94,13 +122,11 @@ object CaseClassAst {
     defaultExpr: Option[String],
     annotations: Iterable[Annotation],
   ) {
+    /** in backticks when it is a keyword or no identifier */
     val nameAsVal: String =
-      rawName match {
-        case "type" =>
-          "`type`"
-        case s =>
-          s
-      }
+      if ( rawName.startsWith("`") ) rawName
+      else if ( scala3Keywords(rawName) ) "`" + rawName + "`"
+      else scala.meta.Term.Name(rawName).syntax
     val nameAsStringLit: String = {
       val s =
         if ( rawName.startsWith("`") )
