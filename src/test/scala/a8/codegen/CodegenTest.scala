@@ -53,6 +53,12 @@ class CodegenTest extends AnyFunSuite {
     assert(f.lines("MxA.scala") == List(".addField(_.a)", ".transientField(_.b)", ".addField(_.`type`)", ".addField(_.`given`)", ".build"))
   }
 
+  test("a part of the package that is a keyword is in backticks") {
+    val f = fixture(scala3Config)("A.scala" -> source("case class A(a: Int)").replace("package foo", "package foo.`export`.bar"))
+    assert(f.generate() == ExitCode.Success)
+    assert(f.read("MxA.scala").startsWith("package foo.`export`.bar\n"))
+  }
+
   test("scala 2 has no annotations in the generated code") {
     val f = fixture(scala2Config)("A.scala" -> source("""@Foo("x") case class A(@PrimaryKey id: Long)"""))
     assert(f.generate() == ExitCode.Success)
