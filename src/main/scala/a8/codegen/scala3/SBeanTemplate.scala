@@ -10,6 +10,8 @@ import a8.codegen.CaseClassAst.{CaseClass, Property}
   * different calls, as they ask for a different type class of the type. Nothing else about @Parm is known here,
   * it is passed on with the other annotations.
   *
+  * A method with the name of an http method, such as put or doPut, answers that one, and service the others.
+  *
   * The constructor is called in the generated code, so that a case class can have several parameter lists,
   * and implicit ones.
   */
@@ -25,7 +27,7 @@ object SBeanTemplate {
         s".${verb}[${prop.typeName}](${prop.nameAsStringLit}${default}${annotations(prop.annotations)})"
       }
 
-    val calls = parmCalls ++ List(s".construct(${construct(cc)})", s".service(_.service${if ( isNullary(cc) ) "" else "()"})")
+    val calls = parmCalls ++ List(s".construct(${construct(cc)})") ++ serviceCalls(cc) ++ List(".build")
 
     (
       List(
@@ -36,8 +38,21 @@ object SBeanTemplate {
 
   }
 
-  private def isNullary(cc: CaseClass): Boolean =
-    cc.methods.find(_.name == "service").forall(_.isNullary)
+  private val httpMethods = List("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+
+  private def serviceCalls(cc: CaseClass): List[String] = {
+    def call(m: CaseClassAst.Method): String = s"_.${m.name}${if ( m.isNullary ) "" else "()"}"
+    def named(name: String) = cc.methods.find(_.name.equalsIgnoreCase(name))
+    val ofHttpMethods =
+      for {
+        httpMethod <- httpMethods
+        method <- named(httpMethod).orElse(named("do" + httpMethod))
+      } yield s""".method("${httpMethod}", ${call(method)})"""
+    val service = cc.methods.find(_.name == "service").map(m => s".service(${call(m)})")
+    if ( ofHttpMethods.isEmpty && service.isEmpty )
+      sys.error(s"${cc.name} in ${cc.file} has no method service, nor one with the name of an http method, an sbean needs one that is written in the class itself")
+    ofHttpMethods ++ service
+  }
 
   private def construct(cc: CaseClass): String = {
     def call(valueOf: Property => String): String =

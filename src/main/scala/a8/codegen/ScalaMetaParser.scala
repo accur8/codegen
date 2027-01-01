@@ -175,9 +175,21 @@ object ScalaMetaParser {
       annotations(classDef.mods),
       classDef.ctor.paramClauses.map(c => CaseClassAst.ParmList(c.values.size, c.mod.nonEmpty)).toList,
       classDef.tparams.map(_.name.value),
-      classDef.templ.stats.collect { case d: Defn.Def => CaseClassAst.Method(d.name.value, d.paramClauseGroups.forall(_.paramClauses.isEmpty)) },
+      classDef.templ.stats.collect(Function.unlift(methodDef)),
     )
   }
+
+  /** the public ones that are called without a value */
+  def methodDef(stat: Stat): Option[CaseClassAst.Method] =
+    stat match {
+      case d: Defn.Def =>
+        val clauses = d.paramClauseGroups.flatMap(_.paramClauses)
+        val isPublic = !d.mods.exists(m => m.is[Mod.Private] || m.is[Mod.Protected])
+        if ( isPublic && clauses.forall(_.values.isEmpty) ) Some(CaseClassAst.Method(d.name.value, clauses.isEmpty))
+        else None
+      case _ =>
+        None
+    }
 
   def parmDef(param: scala.meta.Term.Param): ParmDef = {
     ParmDef(

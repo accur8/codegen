@@ -133,6 +133,7 @@ class CodegenTest extends AnyFunSuite {
       """.inject[E]("e")""",
       """.construct((user, json, n, c, conn, e) => A(user, json)(n, c)(using conn, e))""",
       """.service(_.service())""",
+      ".build",
     ))
     assert(List("lenses", "typeHandler", "JsPath", "CaseClassParm").forall(!text.contains(_)))
     assert(f.check() == ExitCode.Success)
@@ -142,9 +143,19 @@ class CodegenTest extends AnyFunSuite {
     val f = fixture(sbeanConfig)("A.scala" -> (sbean("case class A(@Parm a: Int) { def service = 1 }") + "\n@CompanionGen(sbean = true) case class B() { def service = 1 }\n"))
     assert(f.generate() == ExitCode.Success)
     assert(f.lines("MxA.scala") == List(
-      """.parm[Int]("a", annotations = Vector(new Parm()))""", ".construct(parms => A(parms._1))", ".service(_.service)",
-      ".construct(_ => B())", ".service(_.service)",
+      """.parm[Int]("a", annotations = Vector(new Parm()))""", ".construct(parms => A(parms._1))", ".service(_.service)", ".build",
+      ".construct(_ => B())", ".service(_.service)", ".build",
     ))
+  }
+
+  test("an sbean answers an http method with the method of that name, before the one with do") {
+    val f = fixture(sbeanConfig)("A.scala" -> sbean("""case class A() { def get = 1; def doPost() = 1; def PUT = 1; def doPut = 1; private def delete = 1; def head(a: Int) = 1 }"""))
+    assert(f.generate() == ExitCode.Success)
+    assert(f.lines("MxA.scala") == List(".construct(_ => A())", """.method("GET", _.get)""", """.method("POST", _.doPost())""", """.method("PUT", _.PUT)""", ".build"))
+  }
+
+  test("an sbean without a method to call is an error") {
+    assert(fixture(sbeanConfig)("A.scala" -> sbean("case class A(a: Int) { def other = 1 }")).generate() == ExitCode.Error)
   }
 
   test("a generic sbean is an error") {

@@ -93,7 +93,7 @@ object CaseClassAst {
   /** isImplicit for a list that is implicit or using */
   case class ParmList(size: Int, isImplicit: Boolean)
 
-  /** isNullary for a def without a parameter list, which scala 3 does not let you call with one */
+  /** a def without parameters. isNullary when it has no parameter list at all, which scala 3 does not let you call with one */
   case class Method(name: String, isNullary: Boolean)
 
   case class Annotation(
