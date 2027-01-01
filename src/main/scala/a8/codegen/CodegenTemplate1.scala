@@ -60,6 +60,8 @@ case class CodegenTemplate1(file: java.io.File, project: Project)
       sys.error(s"${cc.name} in ${file}: ${templates.map(_.valName).mkString(", ")} needs scala3 = true")
     if ( templates.nonEmpty && cc.parmListCount > 1 )
       sys.error(s"${cc.name} in ${file} has several parameter lists: scala makes only the first one readable, so ${templates.map(_.valName).mkString(", ")} cannot be generated")
+    if ( templates.nonEmpty && cc.typeParms.nonEmpty )
+      sys.error(s"${cc.name} in ${file} has type parameters, ${templates.map(_.valName).mkString(", ")} cannot be generated for a generic class")
     templates
   }
 

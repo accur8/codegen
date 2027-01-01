@@ -31,6 +31,7 @@ object CaseClassAst {
     companionGen: CompanionGen,
     annotations: Iterable[Annotation],
     parmListCount: Int = 1,
+    typeParms: Iterable[String] = Iterable.empty,
   ) {
 
     lazy val qualifiedName = file.getCanonicalPath

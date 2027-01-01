@@ -1,0 +1,112 @@
+package a8.codegen
+
+import cats.effect.ExitCode
+import cats.effect.unsafe.implicits.global
+import org.scalatest.funsuite.AnyFunSuite
+
+import java.nio.charset.StandardCharsets.UTF_8
+import java.nio.file.{Files, Path}
+
+/**
+  * Runs the generator on a directory, as the command does.
+  */
+class CodegenTest extends AnyFunSuite {
+
+  val scala3Config = """{"template":"template1","defaults":[{"anno":{"scala3":true,"jsonFormat":false,"typeHandler":true}}]}"""
+  val scala2Config = """{"template":"template1","defaults":[]}"""
+
+  case class Fixture(dir: Path) {
+    def write(name: String, content: String): Unit = Files.write(dir.resolve(name), content.getBytes(UTF_8))
+    def read(name: String): String = new String(Files.readAllBytes(dir.resolve(name)), UTF_8)
+    def exists(name: String): Boolean = Files.exists(dir.resolve(name))
+    def generate(): ExitCode = Codegen.run(List(dir.toString)).unsafeRunSync()
+    def check(): ExitCode = Codegen.run(List("--check", dir.toString)).unsafeRunSync()
+    def lines(name: String): List[String] = read(name).linesIterator.map(_.trim).filter(_.startsWith(".")).toList
+  }
+
+  def fixture(config: String)(files: (String, String)*): Fixture = {
+    val f = Fixture(Files.createTempDirectory("codegen-test"))
+    f.write("codegen.json", config)
+    files.foreach { case (name, content) => f.write(name, content) }
+    f
+  }
+
+  def source(caseClass: String): String =
+    s"package foo\n\n@CompanionGen\n${caseClass}\n"
+
+  test("the calls on the builder of a typeHandler") {
+    val f = fixture(scala3Config)("A.scala" -> source("""case class A(a: Int, @transient b: String, @Json("c-c") c: Int, @Json(value = "x", name = "d-d") d: Int, @Json("") e: Int, `type`: Int, given: Int)""".replace("given: Int", "`given`: Int")))
+    assert(f.generate() == ExitCode.Success)
+    assert(f.lines("MxA.scala") == List(
+      ".addField(_.a)",
+      ".transientField(_.b)",
+      ".addField(_.c)",
+      """.jsonName(_.c, "c-c")""",
+      ".addField(_.d)",
+      """.jsonName(_.d, "d-d")""",
+      ".addField(_.e)",
+      ".addField(_.`type`)",
+      ".addField(_.`given`)",
+      ".build",
+    ))
+  }
+
+  test("scala 3 has no shapeless and no unlift, scala 2 has both") {
+    val a = source("@CompanionGen(jsonFormat = true) case class A(a: Int, b: Int)").replace("@CompanionGen\n", "")
+    val three = fixture(scala3Config)("A.scala" -> a)
+    val two = fixture(scala2Config)("A.scala" -> a)
+    assert(three.generate() == ExitCode.Success)
+    assert(two.generate() == ExitCode.Success)
+    assert(three.read("MxA.scala").contains("(v: A) => Tuple.fromProductTyped(v)"))
+    assert(!three.read("MxA.scala").contains("shapeless") && !three.read("MxA.scala").contains("unlift"))
+    assert(two.read("MxA.scala").contains("unlift(A.unapply)") && two.read("MxA.scala").contains("shapeless.HNil"))
+  }
+
+  test("--check writes nothing and fails on a stale, a missing and an obsolete file") {
+    val f = fixture(scala3Config)("A.scala" -> source("case class A(a: Int)"))
+    assert(f.check() == ExitCode.Error)
+    assert(!f.exists("MxA.scala"))
+    assert(f.generate() == ExitCode.Success)
+    assert(f.check() == ExitCode.Success)
+    f.write("A.scala", source("case class A(a: Int = 5)"))
+    val before = f.read("MxA.scala")
+    assert(f.check() == ExitCode.Error)
+    assert(f.read("MxA.scala") == before)
+    assert(f.generate() == ExitCode.Success)
+    assert(f.check() == ExitCode.Success)
+    f.write("MxGone.scala", "package foo\n")
+    assert(f.check() == ExitCode.Error)
+    assert(f.exists("MxGone.scala"))
+  }
+
+  test("the imports that were written by hand are kept") {
+    val f = fixture(scala3Config)("A.scala" -> source("case class A(a: Int)"))
+    f.generate()
+    f.write("MxA.scala", f.read("MxA.scala").replace("import _root_.scala", "import foo.bar._"))
+    f.generate()
+    assert(f.read("MxA.scala").contains("import foo.bar._"))
+  }
+
+  List(
+    "several parameter lists" -> "case class A(a: Int)(b: Int)",
+    "type parameters" -> "case class A[T](a: T)",
+    "does not parse" -> "case class A(a: Int",
+  ).foreach { case (name, broken) =>
+    test(s"a source that cannot be generated is an error, and keeps the file it had: ${name}") {
+      val f = fixture(scala3Config)("A.scala" -> source("case class A(a: Int)"), "B.scala" -> source("case class B(b: Int)"))
+      assert(f.generate() == ExitCode.Success)
+      val before = f.read("MxA.scala")
+      f.write("A.scala", source(broken))
+      assert(f.generate() == ExitCode.Error)
+      assert(f.read("MxA.scala") == before)
+      assert(f.exists("MxB.scala"))
+      assert(f.check() == ExitCode.Error)
+    }
+  }
+
+  test("typeHandler without scala3 is an error") {
+    val f = fixture("""{"template":"template1","defaults":[{"anno":{"typeHandler":true}}]}""")("A.scala" -> source("case class A(a: Int)"))
+    assert(f.generate() == ExitCode.Error)
+  }
+
+}

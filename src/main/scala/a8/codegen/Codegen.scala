@@ -28,6 +28,9 @@ object Codegen extends IOApp {
   case class CodeGenStale(sourceFile: File, generatedFile: File) extends CodeGenResult
   case class CodeGenFailure(sourceFile: Option[File], failure: Throwable) extends CodeGenResult
 
+  def generatedFileOf(source: File): File =
+    new File(source.getParentFile, "Mx" + source.getName)
+
   def codegenAction(p: Path): Option[CodegenAction] = {
     val f = p.toFile
     val name = f.getName
@@ -327,9 +330,19 @@ object Codegen extends IOApp {
             }
             .toSet
 
+        // a source that fails keeps the file it generated before
+        val failedFiles =
+          results
+            .collect {
+              case CodeGenFailure(Some(source), _) =>
+                generatedFileOf(source)
+            }
+            .toSet
+
         // cleanup previously generated files that were not generated this run
         beforeGeneratedFiles
           .filterNot(generatedFiles.contains)
+          .filterNot(failedFiles.contains)
           .foreach { obsoleteFile =>
             println(s"cleaning up obsolete file ${obsoleteFile.getAbsolutePath}")
             obsoleteFile.delete()
@@ -370,11 +383,12 @@ object Codegen extends IOApp {
         IO.blocking {
           val upToDate = results.collect { case CodeGenSuccess(_, f) => f.getCanonicalPath }.toSet
           val stale = results.collect { case CodeGenStale(source, f) => f.getCanonicalPath -> s"stale ${f.getCanonicalPath}, run a8-codegen" }.toMap
+          val failed = results.collect { case CodeGenFailure(Some(source), _) => generatedFileOf(source).getCanonicalPath }.toSet
           val failures = results.collect { case CodeGenFailure(source, th) => s"failure generating ${source.map(_.getCanonicalPath).getOrElse("")} -- ${th}" }
           val obsolete =
             results
               .collect { case CodeGenerated(f) => f.getCanonicalPath }
-              .filterNot(f => upToDate(f) || stale.contains(f))
+              .filterNot(f => upToDate(f) || stale.contains(f) || failed(f))
               .map(f => s"obsolete ${f}, nothing generates it")
           val problems = stale.values.toList.sorted ++ obsolete ++ failures
           problems.foreach(println)

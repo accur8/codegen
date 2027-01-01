@@ -70,7 +70,7 @@ trait CodegenTemplate {
 
   }
 
-  lazy val generatedFile = new java.io.File(file.getParentFile, "Mx" + file.getName)
+  lazy val generatedFile = Codegen.generatedFileOf(file)
 
   val manualImports = {
     val mi =

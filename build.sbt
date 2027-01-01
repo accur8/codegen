@@ -58,6 +58,7 @@ lazy val codegen =
         "io.circe" %% "circe-generic" % "0.14.1",
         "io.circe" %% "circe-parser" % "0.14.1",
         "co.fs2" %% "fs2-io" % "3.0.2",
+        "org.scalatest" %% "scalatest" % "3.2.19" % "test",
       )
     )
 

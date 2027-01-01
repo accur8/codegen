@@ -47,8 +47,9 @@ object M3BuilderTemplate {
   /** the expression for the name in @Json("x"), @Json(value = "x") or @Json(name = "x"), name wins */
   private def jsonName(prop: Property): Option[String] =
     find(prop, "Json").flatMap { json =>
-      json.parms.find(_.name == "name")
-        .orElse(json.parms.find(p => p.name == "value" || p.name == ""))
+      val parms = json.parms.filterNot(p => p.value.stripPrefix("\"").stripSuffix("\"").trim.isEmpty)
+      parms.find(_.name == "name")
+        .orElse(parms.find(p => p.name == "value" || p.name == ""))
         .map(_.value)
     }
 
