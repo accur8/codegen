@@ -86,6 +86,13 @@ object CaseClassAst {
   ) {
     def append(parm: AnnotationParm): Annotation =
       copy(parms = parms ++ Some(parm))
+
+    /**
+      * The annotation as a value, which the generated code hands to the builders as it is written in the
+      * source. The generator does not know what it means.
+      */
+    def newExpr: String =
+      s"new ${name}(${parms.map(p => if ( p.name.isEmpty ) p.value else s"${p.name} = ${p.value}").mkString(", ")})"
   }
 
   case class AnnotationParm(

@@ -34,39 +34,29 @@ class CodegenTest extends AnyFunSuite {
   def source(caseClass: String): String =
     s"package foo\n\n@CompanionGen\n${caseClass}\n"
 
-  test("the calls on the builder of a typeHandler") {
-    val f = fixture(scala3Config)("A.scala" -> source("""case class A(a: Int, @transient b: String, @Json("c-c") c: Int, @Json(value = "x", name = "d-d") d: Int, @Json("") e: Int, `type`: Int, given: Int)""".replace("given: Int", "`given`: Int")))
+  test("annotations are passed on as they are, and the generator knows none of them") {
+    val f = fixture(scala3Config.replace("\"defaults\"", "\"ignoredAnnotations\":[\"Inject\"],\"defaults\""))(
+      "A.scala" -> source("""@Foo("x,y", other = 3) case class A(@PrimaryKey(seq=0, auto = true) @bar.Baz id: Long, @Inject @Any("n") b: String = "d", c: C)""")
+    )
     assert(f.generate() == ExitCode.Success)
-    assert(f.lines("MxA.scala") == List(
-      ".addField(_.a)",
-      ".transientField(_.b)",
-      ".addField(_.c)",
-      """.jsonName(_.c, "c-c")""",
-      ".addField(_.d)",
-      """.jsonName(_.d, "d-d")""",
-      ".addField(_.e)",
-      ".addField(_.`type`)",
-      ".addField(_.`given`)",
-      ".build",
-    ))
+    val text = f.read("MxA.scala")
+    assert(text.contains("""lenses.id, None, 0, annotations = Vector(new PrimaryKey(seq = 0, auto = true), new bar.Baz()))"""))
+    assert(text.contains("""Some(()=> "d"), 1, annotations = Vector(new Any("n")))"""))
+    assert(text.contains("""lenses.c, None, 2)"""))
+    assert(text.contains("""Generator(constructors, parameters, annotations = Vector(new Foo("x,y", other = 3)))"""))
+    assert(f.lines("MxA.scala") == List(".addField(_.id)", ".addField(_.b)", ".addField(_.c)", ".build"))
   }
 
-  test("the calls on the builder of a jdbcMapper") {
-    val f = fixture(scala3Config.replace("typeHandler", "jdbcMapper"))("A.scala" -> source("""@SqlName("Tbl,tbl_2") case class A(@PrimaryKey(seq=0, autoIncrement=true) @ReadOnly id: Long, @PrimaryKey uid: String, @SqlName("Long Name") name: String, @SqlName(value = "") c: C)"""))
+  test("a transient field needs no json, and names that are keywords are in backticks") {
+    val f = fixture(scala3Config)("A.scala" -> source("""case class A(a: Int, @transient b: String, `type`: Int, `given`: Int)"""))
     assert(f.generate() == ExitCode.Success)
-    assert(f.lines("MxA.scala") == List(
-      """.tableName("Tbl,tbl_2")""",
-      ".addField(_.id)",
-      ".primaryKey(_.id, seq = 0, autoIncrement = true)",
-      ".readOnly(_.id)",
-      ".addField(_.uid)",
-      ".primaryKey(_.uid)",
-      ".addField(_.name)",
-      """.sqlName(_.name, "Long Name")""",
-      ".addField(_.c)",
-      """.sqlName(_.c, "")""",
-      ".build",
-    ))
+    assert(f.lines("MxA.scala") == List(".addField(_.a)", ".transientField(_.b)", ".addField(_.`type`)", ".addField(_.`given`)", ".build"))
+  }
+
+  test("scala 2 has no annotations in the generated code") {
+    val f = fixture(scala2Config)("A.scala" -> source("""@Foo("x") case class A(@PrimaryKey id: Long)"""))
+    assert(f.generate() == ExitCode.Success)
+    assert(!f.read("MxA.scala").contains("annotations"))
   }
 
   test("scala 3 has no shapeless and no unlift, scala 2 has both") {

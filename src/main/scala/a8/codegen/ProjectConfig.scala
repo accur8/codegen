@@ -61,4 +61,6 @@ object ProjectConfig {
 case class ProjectConfig(
   template: String,
   defaults: Iterable[AnnotationWithFilter],
+  // java annotations, which cannot be made as a value, see CaseClassAst.Annotation.newExpr
+  ignoredAnnotations: Option[List[String]] = None,
 )

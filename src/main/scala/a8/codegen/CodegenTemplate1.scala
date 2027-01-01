@@ -29,6 +29,9 @@ case class CodegenTemplate1(file: java.io.File, project: Project)
 
   lazy val sf = sourceFile
 
+  lazy val ignoredAnnotations: Set[String] =
+    project.config.ignoredAnnotations.getOrElse(Nil).toSet + "CompanionGen"
+
   /** scala 2 files get all of these, as they always have */
   lazy val usesPlayJson: Boolean =
     sf.caseClasses.isEmpty || sf.caseClasses.exists(cc => !cc.companionGen.scala3 || cc.companionGen.jsonFormat || cc.companionGen.rpcHandler)
@@ -152,9 +155,16 @@ ${builders.flatMap(_.build(this)).mkString("\n\n")}
 
 lazy val generator: Generator[${cc.name},parameters.type] = {
   val constructors = Constructors[${cc.name}](${props.size}, unsafe.iterRawConstruct)
-  Generator(constructors, parameters)
+  Generator(constructors, parameters${annotations(cc.annotations)})
 }
 """
+
+    /** none for scala 2, whose annotations are java ones */
+    def annotations(annotations: Iterable[CaseClassAst.Annotation]): String = {
+      val passed = annotations.filterNot(a => ignoredAnnotations(a.name.split('.').last))
+      if ( !scala3 || passed.isEmpty ) ""
+      else passed.map(_.newExpr).mkString(", annotations = Vector(", ", ", ")")
+    }
 
     lazy val jsonReadsWritesBody: String =
       props.size match {
@@ -202,7 +212,7 @@ ${jsonFieldWrites.indent("    ")}
       props
         .zipWithIndex
         .map { case (prop, ordinal) =>
-          s"lazy val ${prop.nameAsVal}: CaseClassParm[${cc.name},${prop.typeName}] = CaseClassParm[${cc.name},${prop.typeName}](${prop.nameAsStringLit}, lenses.${prop.nameAsVal}, ${prop.defaultExpr.map("()=> " + _)}, ${ordinal})"
+          s"lazy val ${prop.nameAsVal}: CaseClassParm[${cc.name},${prop.typeName}] = CaseClassParm[${cc.name},${prop.typeName}](${prop.nameAsStringLit}, lenses.${prop.nameAsVal}, ${prop.defaultExpr.map("()=> " + _)}, ${ordinal}${annotations(prop.annotations)})"
         }
         .mkString("\n")
 
